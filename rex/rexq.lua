@@ -28,6 +28,8 @@ local LABEL = "Agent questions"
 
 -- The tracker block in each session.
 local blocks = {}
+-- Temporary anchors whose close failed are retried on the next toggle.
+local pending_close = {}
 
 local function must(res, err)
   if err ~= nil then error(err, 0) end
@@ -67,11 +69,59 @@ end
 local function toggle(ctx)
   local sid = ctx.session_id
   if not sid then error("no session to show the panel in", 0) end
+  if pending_close[sid] then
+    local list = must(rex.session.list_blocks{ session_id = sid })
+    for _, block in ipairs(list.blocks or {}) do
+      if block.block_id == pending_close[sid] then
+        must(rex.call("block.close", { session_id = sid, block_id = block.block_id }))
+        break
+      end
+    end
+    pending_close[sid] = nil
+  end
   local view = must(rex.session.view{ session_id = sid })
 
   local b = current(sid)
   if b and b.placement == "placed" and b.window_id == view.active_window_id then
     must(rex.session.detach_block{ session_id = sid, block_id = b.block_id })
+    return
+  end
+
+  local a = anchor(view, b and b.block_id)
+  if not a then
+    -- Do not split an existing floating pane: create a separate layer.
+    local window
+    for _, w in ipairs(view.windows or {}) do
+      if w.window_id == view.active_window_id then window = w end
+    end
+    local has_pane = false
+    for _, layer in ipairs(window and window.layers or {}) do
+      for _, pane in ipairs(layer.blocks or {}) do
+        if not b or pane.block_id ~= b.block_id then has_pane = true end
+      end
+    end
+    if not has_pane then error("this tab has no pane to float the panel over", 0) end
+
+    local block = { flavor = SHELL, label = b and "rexq temporary" or LABEL }
+    if not b then block.options = { command = { M.bin, "panel", "--layer" } } end
+    local res = must(rex.session.new_layer{
+      session_id = sid, window_id = view.active_window_id, bounds = M.bounds,
+      layout = { block = block },
+    })
+    local created = res.block_ids[1]
+    if b then
+      local ok, err = pcall(function()
+        must(rex.session.move_block{ session_id = sid, block_id = b.block_id, anchor_block_id = created })
+      end)
+      pending_close[sid] = created
+      must(rex.call("block.close", { session_id = sid, block_id = created }))
+      pending_close[sid] = nil
+      if not ok then error(err, 0) end
+    else
+      b = { block_id = created }
+      blocks[sid] = created
+    end
+    must(rex.session.focus_block{ session_id = sid, block_id = b.block_id })
     return
   end
 
@@ -87,8 +137,6 @@ local function toggle(ctx)
     b = { block_id = res.block_id }
   end
 
-  local a = anchor(view, b.block_id)
-  if not a then error("this tab has no pane to float the panel over", 0) end
   must(rex.session.move_block{ session_id = sid, block_id = b.block_id, anchor_block_id = a })
   must(rex.session.float_block{ session_id = sid, block_id = b.block_id, bounds = M.bounds })
   must(rex.session.focus_block{ session_id = sid, block_id = b.block_id })

@@ -20,6 +20,30 @@ type process struct {
 	comm      string // the executable's path, or argv[0] for login shells ("-zsh")
 }
 
+// Linux's comm can be a version number rather than an executable path.
+func (r Rex) isAgent(p process, a agent.Agent) bool {
+	if a.IsProcess(p.comm) {
+		return true
+	}
+	exe := r.ProcExe
+	if exe == nil {
+		exe = procExe
+	}
+	return a.IsProcess(exe(p.pid))
+}
+
+func (r Rex) readProcs(ctx context.Context) (processes, error) {
+	list := r.Procs
+	if list == nil {
+		list = listProcs
+	}
+	out, err := list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return parseProcs(out)
+}
+
 type processes map[int]process
 
 // listProcs runs ps directly, without a shell.
@@ -93,37 +117,6 @@ func atPrompt(tree []process) bool {
 	return false
 }
 
-// listCwds runs lsof directly, without a shell, for pids' working
-// directories. lsof exits 1 when a pid is gone, so its output comes back
-// with the error.
-func listCwds(ctx context.Context, pids []int) ([]byte, error) {
-	list := make([]string, len(pids))
-	for i, pid := range pids {
-		list[i] = strconv.Itoa(pid)
-	}
-	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fn", "-p", strings.Join(list, ",")).Output()
-	if err != nil {
-		return out, fmt.Errorf("lsof: %w", err)
-	}
-	return out, nil
-}
-
-// parseCwds reads `lsof -Fn` output: a "p<pid>" line, then the pid's files
-// as "n<name>" lines (here only its cwd).
-func parseCwds(out []byte) map[int]string {
-	cwds := map[int]string{}
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n") && pid > 0:
-			cwds[pid] = line[1:]
-		}
-	}
-	return cwds
-}
-
 // samePath canonicalizes a path for comparison: cleaned, with symlinks
 // resolved when it can be.
 func samePath(p string) string {
@@ -149,58 +142,70 @@ func (r Rex) ClaudeRunningIn(ctx context.Context, cwd string) (bool, error) {
 // ~/.claude/projects, so /p/app-demo, /p/app/demo and /p/app.demo count as
 // one.
 func (r Rex) RunningIn(ctx context.Context, a agent.Agent, cwd string) (bool, error) {
-	list := r.Procs
-	if list == nil {
-		list = listProcs
-	}
-	claudes, err := agentPids(ctx, list, a)
-	if err != nil || len(claudes) == 0 {
+	pids, err := r.agentPids(ctx, a)
+	if err != nil || len(pids) == 0 {
 		return false, err
 	}
-	lsof := r.ProcCwds
-	if lsof == nil {
-		lsof = listCwds
-	}
-	out, lerr := lsof(ctx, claudes)
-	cwds := parseCwds(out)
+	cwds, cwdErr := r.listCwds(ctx, pids)
 	want := samePath(cwd)
 	for _, c := range cwds {
 		if a.SameProject(samePath(c), want) {
 			return true, nil
 		}
 	}
-	if lerr == nil {
+	if cwdErr == nil {
 		return false, nil
 	}
-	// lsof failed: fine only if every Claude it skipped has exited since.
-	again, err := agentPids(ctx, list, a)
+	// An unreadable cwd is fine only if its process has exited.
+	again, err := r.readProcs(ctx)
 	if err != nil {
 		return false, err
 	}
-	for _, pid := range again {
-		if _, read := cwds[pid]; !read && slices.Contains(claudes, pid) {
-			return false, lerr
+	for _, pid := range pids {
+		if _, read := cwds[pid]; !read {
+			if _, live := again[pid]; live {
+				return false, cwdErr
+			}
 		}
 	}
 	return false, nil
 }
 
 // agentPids lists the pids of a's processes, in order.
-func agentPids(ctx context.Context, list func(context.Context) ([]byte, error), a agent.Agent) ([]int, error) {
-	out, err := list(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ps, err := parseProcs(out)
+func (r Rex) agentPids(ctx context.Context, a agent.Agent) ([]int, error) {
+	ps, err := r.readProcs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var pids []int
 	for _, p := range ps {
-		if a.IsProcess(p.comm) {
+		if r.isAgent(p, a) {
 			pids = append(pids, p.pid)
 		}
 	}
 	slices.Sort(pids)
 	return pids, nil
+}
+
+func (r Rex) listCwds(ctx context.Context, pids []int) (map[int]string, error) {
+	if r.ProcCwds == nil {
+		return listCwds(ctx, pids)
+	}
+	out, err := r.ProcCwds(ctx, pids)
+	return parseCwds(out), err
+}
+
+// parseCwds reads a "p<pid>" line followed by "n<name>" for its cwd.
+func parseCwds(out []byte) map[int]string {
+	cwds := map[int]string{}
+	pid := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n") && pid > 0:
+			cwds[pid] = line[1:]
+		}
+	}
+	return cwds
 }
