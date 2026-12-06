@@ -204,14 +204,22 @@ func hookCommands(t *testing.T, path string) map[string][]string {
 	return out
 }
 
-// linkRexq puts a rexq in dir, linked to the test binary, and returns its path.
-func linkRexq(t *testing.T, dir string) string {
+// copyRexq puts a distinct executable in dir and returns its real path.
+func copyRexq(t *testing.T, dir string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(dir, "rexq")
-	if err := os.Symlink(rexqBin, p); err != nil {
+	b, err := os.ReadFile(rexqBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -224,7 +232,7 @@ func TestInstallHooksDefaults(t *testing.T) {
 	for _, configDir := range []bool{false, true} {
 		dir := t.TempDir()
 		home := filepath.Join(dir, "home")
-		bin := linkRexq(t, filepath.Join(dir, "bin"))
+		bin := copyRexq(t, filepath.Join(dir, "bin"))
 		env := []string{"HOME=" + home, "PATH=" + filepath.Dir(bin)}
 		settings := filepath.Join(home, ".claude", "settings.json")
 		if configDir {
@@ -560,7 +568,7 @@ func TestPanelHidesOnlyAsTheLayer(t *testing.T) {
 func TestInstallEverything(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
-	bin := linkRexq(t, filepath.Join(dir, "bin"))
+	bin := copyRexq(t, filepath.Join(dir, "bin"))
 	// A rex that records its arguments, and no claude or pi on PATH.
 	calls := filepath.Join(dir, "rex-calls")
 	if err := os.WriteFile(filepath.Join(dir, "bin", "rex"), []byte("#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n"), 0o755); err != nil {
@@ -629,7 +637,7 @@ func TestInstallEverything(t *testing.T) {
 	}
 	// Once it is installed, a plain install keeps it current: here, after
 	// the binary moved.
-	moved := linkRexq(t, filepath.Join(dir, "bin2"))
+	moved := copyRexq(t, filepath.Join(dir, "bin2"))
 	if out, errOut, err := runRexq(t, moved, env, "install"); err != nil || !strings.Contains(out, "billed") {
 		t.Errorf("%v: %s%s", err, out, errOut)
 	}
@@ -692,7 +700,7 @@ func snapshot(t *testing.T, dir string) string {
 func TestInstallAndUninstallAreIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
-	bin := linkRexq(t, filepath.Join(dir, "bin"))
+	bin := copyRexq(t, filepath.Join(dir, "bin"))
 	calls := filepath.Join(dir, "rex-calls")
 	if err := os.WriteFile(filepath.Join(dir, "bin", "rex"), []byte("#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
