@@ -167,7 +167,18 @@ func backfill(d backfillDeps, since time.Duration, dry bool) error {
 		// Sessions in temp dirs (/private/var/folders, /private/tmp) are
 		// throwaway runs whose directory may be gone by now. Said once per
 		// directory, so a session that matters can be resumed by hand.
-		if dir := filepath.Base(filepath.Dir(f)); a.Throwaway(dir) {
+		launch := a.LaunchDir(f, turn.Cwd)
+		dir := filepath.Base(filepath.Dir(f))
+		linuxTemp := false
+		if filepath.IsAbs(launch) {
+			for _, root := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+				if within(launch, root) {
+					linuxTemp = true
+					break
+				}
+			}
+		}
+		if a.Throwaway(dir) || linuxTemp {
 			if !skippedDirs[dir] {
 				skippedDirs[dir] = true
 				fmt.Fprintf(d.Out, "skipped %s (temp dir)\n", dir)
@@ -177,7 +188,6 @@ func backfill(d backfillDeps, since time.Duration, dry bool) error {
 		sessions++
 		// Where the conversation started, as the Stop hook works it out:
 		// claude --resume needs it, and the agent may have moved since.
-		launch := a.LaunchDir(f, turn.Cwd)
 		project, branch := d.Repo(launch)
 		fmt.Fprintf(d.Out, "%s  %-14s %s\n", turn.Time.Local().Format("Jan 02"), project, a.ShortID(turn.SessionID))
 		if dry {

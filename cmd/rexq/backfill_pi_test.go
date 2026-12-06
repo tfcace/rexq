@@ -33,6 +33,38 @@ func writePiSession(t *testing.T, root, folder, id, cwd string, ended time.Time,
 }
 
 func TestBackfillPi(t *testing.T) {
+	t.Run("Linux temporary paths and ambiguous names", func(t *testing.T) {
+		root := t.TempDir()
+		s, err := store.Open(filepath.Join(t.TempDir(), "q.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		for i, c := range []struct{ cwd, folder string }{
+			{"/tmp/work", "--tmp-work--"}, {"/tmp-work", "--tmp-work--"},
+			{"/var/tmp/work", "--var-tmp-work--"}, {"/dev/shm/work", "--dev-shm-work--"},
+			{"", "--tmp-unknown--"},
+		} {
+			writePiSession(t, root, c.folder, fmt.Sprintf("linux%03d", i), c.cwd, backfillNow.Add(-time.Hour), asks)
+		}
+		r := &fakeRunner{}
+		var out bytes.Buffer
+		d := backfillDeps{Root: root, Store: s, Agent: agent.Pi, Runner: r,
+			Repo: func(dir string) (string, string) { return filepath.Base(dir), "" },
+			Now:  func() time.Time { return backfillNow }, Out: &out}
+		if err := backfill(d, 7*24*time.Hour, true); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		if !strings.Contains(text, "linux001") || !strings.Contains(text, "linux004") ||
+			!strings.Contains(text, "2 sessions to extract") || !strings.Contains(text, "skipped --tmp-work-- (temp dir)") ||
+			!strings.Contains(text, "skipped --var-tmp-work-- (temp dir)") || !strings.Contains(text, "skipped --dev-shm-work-- (temp dir)") {
+			t.Fatalf("dry run:\n%s", text)
+		}
+		if r.calls != 0 {
+			t.Fatal("dry run called an extractor")
+		}
+	})
 	root := t.TempDir()
 	s, err := store.Open(filepath.Join(t.TempDir(), "q.db"))
 	if err != nil {

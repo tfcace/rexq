@@ -146,6 +146,30 @@ func listed(id string) string {
 }
 
 func TestBackfillDryRunListsAndCallsNothing(t *testing.T) {
+	t.Run("Linux temporary paths and ambiguous names", func(t *testing.T) {
+		e := newBackfillEnv(t)
+		for i, c := range []struct{ cwd, folder string }{
+			{"/tmp/work", "-tmp-work"},
+			{"/tmp-work", "-tmp-work"},
+			{"/var/tmp/work", "-var-tmp-work"},
+			{"/dev/shm/work", "-dev-shm-work"},
+			{"", "-tmp-unknown"},
+		} {
+			id := fmt.Sprintf("linux%03d", i)
+			path := writeSession(t, e.root, c.folder, id, recent, "cli", asks)
+			rewrite(t, path, "/work/"+id, c.cwd)
+		}
+		e.run(t, 7*24*time.Hour, true)
+		out := e.out.String()
+		if !strings.Contains(out, "linux001") || !strings.Contains(out, "linux004") ||
+			!strings.Contains(out, "2 sessions to extract") || !strings.Contains(out, "skipped -tmp-work (temp dir)") ||
+			!strings.Contains(out, "skipped -var-tmp-work (temp dir)") || !strings.Contains(out, "skipped -dev-shm-work (temp dir)") {
+			t.Fatalf("dry run:\n%s", out)
+		}
+		if e.runner.calls != 0 {
+			t.Fatal("dry run called an extractor")
+		}
+	})
 	e := newBackfillEnv(t)
 	seed(t, e)
 	e.run(t, 7*24*time.Hour, true)
