@@ -68,14 +68,19 @@ type Rex struct {
 	// pid=,ppid=,stat=,comm=` prints them; nil runs ps.
 	Procs func(ctx context.Context) ([]byte, error)
 
+	// ProcExe returns a pid's executable path, which ps leaves out of comm
+	// on Linux; nil uses the platform's lookup, which reads /proc there and
+	// finds nothing to add where ps already prints the path.
+	ProcExe func(pid int) string
+
 	// LocalHost returns the host id of this machine's Rex server; nil asks
 	// `rex whoami`. A pane whose block has another host id is on another
 	// machine, where ps can't see it. An empty id means the server isn't on
 	// this machine; an error means the lookup failed.
 	LocalHost func(ctx context.Context) (string, error)
 
-	// ProcCwds lists the working directories of pids as `lsof -a -d cwd
-	// -Fn -p PID,...` prints them; nil runs lsof.
+	// ProcCwds lists working directories in lsof output format for tests.
+	// Nil uses the platform's lookup.
 	ProcCwds func(ctx context.Context, pids []int) ([]byte, error)
 
 	// wait is how long Send waits for the typed reply to show in the
@@ -292,22 +297,14 @@ func (r Rex) AgentStatus(ctx context.Context, a agent.Agent, block string) (Stat
 		return Status{Hold: holdUnknown}, true, nil
 	}
 
-	list := r.Procs
-	if list == nil {
-		list = listProcs
-	}
-	out, err = list(ctx)
-	if err != nil {
-		return Status{}, false, err
-	}
-	all, err := parseProcs(out)
+	all, err := r.readProcs(ctx)
 	if err != nil {
 		return Status{}, false, err
 	}
 	tree := all.tree(proc.Child.PID)
 	var claudeProc *process
 	for i := range tree {
-		if a.IsProcess(tree[i].comm) {
+		if r.isAgent(tree[i], a) {
 			claudeProc = &tree[i] // the one nearest the root
 			break
 		}

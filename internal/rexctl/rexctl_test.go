@@ -25,6 +25,10 @@ type recorder struct {
 	ps    string
 	psErr error
 
+	// exe are the executable paths /proc reports, by pid; a pid not in it
+	// has none, as on macOS, where comm holds the path.
+	exe map[int]string
+
 	// cwds are the working directories its procCwds reports, by pid; a pid
 	// not in it is in /elsewhere. cwdsErr fails procCwds, and cwdPids
 	// records the pids it was asked about.
@@ -87,9 +91,12 @@ func (r *recorder) procCwds(_ context.Context, pids []int) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+// procExe answers as /proc's exe link does, for pids the recorder knows.
+func (r *recorder) procExe(pid int) string { return r.exe[pid] }
+
 // rex is a Rex that runs the recorder, with a short Send wait.
 func (r *recorder) rex() Rex {
-	return Rex{Run: r.run, Procs: r.procs, ProcCwds: r.procCwds, wait: 30 * time.Millisecond}
+	return Rex{Run: r.run, Procs: r.procs, ProcExe: r.procExe, ProcCwds: r.procCwds, wait: 30 * time.Millisecond}
 }
 
 func (r *recorder) joined() []string {
@@ -381,6 +388,32 @@ func TestClaudeStatusFromProcessTree(t *testing.T) {
 				t.Errorf("%s: Decide gave %v %q", c.name, d, why)
 			}
 		}
+	}
+}
+
+// Linux names Claude Code's versioned binary in comm by its version alone
+// ("2.1.118"), so the pane's process tree knows it by the path /proc gives.
+func TestClaudeStatusFindsVersionedBinaryOnLinux(t *testing.T) {
+	rec := &recorder{
+		ps:   "linux-claude",
+		exe:  map[int]string{3357: "/home/me/.local/share/claude/versions/2.1.118"},
+		cwds: map[int]string{3357: "/home/me/project"},
+		reply: map[string]string{
+			statusCall:  idleStatus,
+			processCall: procLogin,
+		},
+	}
+	st, ok, err := rec.rex().ClaudeStatus(context.Background(), "block:1")
+	if err != nil || !ok || st.State != "idle" || st.Hold != "" {
+		t.Fatalf("got %+v ok=%v err=%v, want Claude idle", st, ok, err)
+	}
+	if running, err := rec.rex().ClaudeRunningIn(context.Background(), "/home/me/project"); err != nil || !running {
+		t.Errorf("running = %v, err = %v; want the versioned Claude in the project", running, err)
+	}
+	// An unrelated binary with the same version name is not Claude.
+	rec.exe[3357] = "/usr/bin/2.1.118"
+	if st, ok, err := rec.rex().ClaudeStatus(context.Background(), "block:1"); err != nil || !ok || st.Hold != cantTell {
+		t.Errorf("unrelated exe: got %+v ok=%v err=%v, want %q", st, ok, err, cantTell)
 	}
 }
 
