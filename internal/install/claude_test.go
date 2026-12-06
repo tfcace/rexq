@@ -102,6 +102,9 @@ func TestClaudeGolden(t *testing.T) {
 }
 
 var backupName = regexp.MustCompile(`\.bak-[0-9]+`)
+// The parser's diagnostic varies across Go versions; keep the installer's
+// own error and require a nonempty diagnostic in the golden comparison.
+var jsonDiagnostic = regexp.MustCompile(`(?m)(error: [^\n]+ is not valid JSON \().+(\); fix it first)$`)
 
 func scrub(out, dir string) string {
 	out = strings.NewReplacer("/bin/rexq", "$BIN", dir, "$DIR").Replace(out)
@@ -159,7 +162,11 @@ func runClaude(t *testing.T, c claudeCase) string {
 		data, _ := os.ReadFile(p)
 		fmt.Fprintf(&b, "backup equals the input: %v\n", string(data) == c.settings)
 	}
-	return scrub(b.String(), dir)
+	out := scrub(b.String(), dir)
+	if c.name == "broken-json" {
+		out = jsonDiagnostic.ReplaceAllString(out, "${1}<JSON error>${2}")
+	}
+	return out
 }
 
 // A file is written back with nothing but the hooks changed: key order,
