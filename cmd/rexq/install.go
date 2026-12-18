@@ -32,7 +32,8 @@ an upgrade:
   rex     writes the panel's module, rexq.lua, next to Rex's init.lua
           ($REX_CONFIG, or init.lua in $XDG_CONFIG_HOME/rex or ~/.config/rex,
           or in DIR), adds the line that loads it, and reloads Rex's config.
-          KEY toggles the panel (shift+cmd+i unless given).
+          KEY toggles the panel (shift+cmd+i unless given). A panel that
+          rexpkg installed is left as it is: rexpkg loads it.
   pi      writes the Pi extension to $PI_CODING_AGENT_DIR/extensions/rexq.ts
           (~/.pi/agent/extensions/rexq.ts). --model also sets the model Pi
           extractions run with, as rexq config set pi-model does. Pi

@@ -54,6 +54,18 @@ var (
 
 func rexModule(init string) string { return filepath.Join(filepath.Dir(init), "rexq.lua") }
 
+// rexpkgDir is the folder rexpkg unpacks rexq's release into, beside
+// init.lua, or "" when rexpkg hasn't installed rexq. rexpkg's loader runs
+// the module in it, so nothing of rexq's goes beside init.lua as well:
+// the panel would load twice.
+func rexpkgDir(init string) string {
+	dir := filepath.Join(filepath.Dir(init), "plugins", "rexq")
+	if !exists(filepath.Join(dir, "lua", "rexq.lua")) {
+		return ""
+	}
+	return dir
+}
+
 // loadsRexq reports whether the Lua in src loads the module, outside
 // comments.
 func loadsRexq(src string) bool {
@@ -70,6 +82,10 @@ func loadsRexq(src string) bool {
 // there, and has Rex reload its config. It won't overwrite a rexq.lua
 // that isn't rexq's.
 func Rex(o RexOptions) ([]string, error) {
+	if dir := rexpkgDir(o.Init); dir != "" {
+		options := filepath.Join(filepath.Dir(o.Init), "rexpkg", "options.lua")
+		return []string{fmt.Sprintf("rexpkg installed the panel in %s and loads it; its key and other options are in %s", dir, options)}, nil
+	}
 	module := rexModule(o.Init)
 	if exists(module) && !strings.HasPrefix(firstLine(module), rexMarker) {
 		return nil, fmt.Errorf("%s exists and isn't rexq's module; move it away first", module)
@@ -208,6 +224,9 @@ func RemoveRex(init string, reloadRex func() error) ([]string, error) {
 	}
 	if changed {
 		msgs = append(msgs, reload(reloadRex))
+	}
+	if dir := rexpkgDir(init); dir != "" {
+		msgs = append(msgs, fmt.Sprintf("rexpkg installed the panel in %s; `rexpkg remove rexq` takes it out, and the binary in it", dir))
 	}
 	return msgs, nil
 }

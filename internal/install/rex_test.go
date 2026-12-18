@@ -159,3 +159,41 @@ func TestRexLeavesForeignFilesAlone(t *testing.T) {
 		t.Error("a path with a newline was written into the module")
 	}
 }
+
+// rexpkg unpacks rexq's release into plugins/rexq beside init.lua and loads
+// the module from there itself. Installing it by hand as well would load
+// the panel twice, so install only says where it is, and uninstall how to
+// take it out.
+func TestRexLeavesARexpkgInstallAlone(t *testing.T) {
+	dir := t.TempDir()
+	init := filepath.Join(dir, "init.lua")
+	mine := "require(\"rexpkg\")\n"
+	os.WriteFile(init, []byte(mine), 0o644)
+	pkg := filepath.Join(dir, "plugins", "rexq", "lua", "rexq.lua")
+	os.MkdirAll(filepath.Dir(pkg), 0o755)
+	os.WriteFile(pkg, []byte(rexMarker+"\nreturn {}\n"), 0o644)
+	reload := func() error { t.Error("reloaded for nothing"); return nil }
+
+	msgs, err := Rex(RexOptions{Init: init, Bin: "/rexq", Key: DefaultKey, Reload: reload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(dir, "rexq.lua")) || read(t, init) != mine {
+		t.Error("installed the module by hand beside rexpkg's")
+	}
+	if all := strings.Join(msgs, "\n"); len(msgs) != 1 || !strings.Contains(all, "rexpkg installed the panel") ||
+		!strings.Contains(all, filepath.Join(dir, "rexpkg", "options.lua")) {
+		t.Errorf("install doesn't say rexpkg has it, and where its options are: %q", msgs)
+	}
+
+	msgs, err = RemoveRex(init, reload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(pkg) || read(t, init) != mine {
+		t.Error("uninstall changed rexpkg's files")
+	}
+	if all := strings.Join(msgs, "\n"); !strings.Contains(all, "rexpkg remove rexq") {
+		t.Errorf("uninstall doesn't say how to take rexpkg's install out: %q", msgs)
+	}
+}
