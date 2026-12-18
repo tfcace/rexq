@@ -4,6 +4,9 @@
 --
 --   require("rexq").setup{ key = "shift+cmd+i" }
 --
+-- `rexpkg install rexq` unpacks a release archive instead, and loads this
+-- file from the archive's lua/ folder with the options in rexpkg/options.lua.
+--
 -- The key shows the panel floating over the tab you're in. If it is showing
 -- in another tab, it moves here. Pressing the key again hides it. Hiding
 -- detaches the block rather than closing it, so the tracker keeps running and
@@ -18,8 +21,19 @@
 -- rexq install writes this line.
 local BIN = "rexq"
 
+-- A release archive, which is what rexpkg installs, has this file in lua/
+-- and the binary in bin/ beside it. Nothing wrote BIN there, so the binary
+-- is found from where this file is.
+local function beside()
+  local root = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/lua/rexq%.lua$")
+  local file = root and io.open(root .. "/bin/rexq", "r")
+  if not file then return nil end
+  file:close()
+  return root .. "/bin/rexq"
+end
+
 local M = {
-  bin = BIN,
+  bin = beside() or BIN,
   bounds = { 0.06, 0.05, 0.88, 0.9 },
 }
 
