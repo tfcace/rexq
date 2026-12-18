@@ -7,7 +7,7 @@ rexq collects the questions Claude Code and [Pi](https://pi.dev) agents leave fo
 ## Requirements
 
 - macOS only: it is built and tested there.
-- Go 1.26 or newer, to build it.
+- Go 1.26 or newer, only to build it yourself. `rexpkg` installs a built binary.
 - Claude Code, tested with 2.1.319. rexq uses async `Stop` hooks, `SessionStart` and `UserPromptSubmit` hooks, and `claude -p --safe-mode --json-schema --strict-mcp-config`.
 - Or Pi, tested with 1.5.1, instead of or beside Claude Code (see [Pi](#pi)). Pi sessions don't need Claude Code installed. Running the extension's tests needs Node 23.6 or newer.
 - Rex, tested with build 0.0.1793645657 (2026-11-02). The panel module uses the Lua APIs `rex.action`, `rex.bind` and `rex.session` (`view`, `list_blocks`, `new_block`, `move_block`, `float_block`, `focus_block`, `detach_block`). The binary runs the `rex` CLI: `block inspect`, `block call` (`program_status`, `process`, `title`), `capture`, `send`, `send-key`, `run`, `focus`, `whoami`, `client ls`, `do session.select` and `api call` (`session.view`, `session.detach_block`).
@@ -23,6 +23,17 @@ Every Pi extraction is a billed `pi -p` call, made the same way for each Pi turn
 
 ## Install
 
+With [rexpkg](https://github.com/bedirhangull/rexpkg), once rexq is listed in the [Rex plugin marketplace](https://rexpluginmarketplace.com):
+
+```sh
+rexpkg install rexq
+~/.config/rex/plugins/rexq/bin/rexq install claude
+```
+
+`rexpkg install rexq` downloads the release for your Mac, checks it against the release's `SHA256SUMS`, and unpacks it into `plugins/rexq` beside Rex's `init.lua`: the `rexq` binary and the panel's module, which rexpkg loads. It links `rexq` into `~/.local/bin`, unless another `rexq` is already on your `PATH`. It leaves Claude Code alone, so the second command adds the hooks, and nothing is collected until it has run. rexpkg prints that command with the right path when it finishes.
+
+Or by hand, which needs Go:
+
 ```sh
 go install github.com/tfcace/rexq/cmd/rexq@latest
 rexq install
@@ -31,7 +42,7 @@ rexq install
 `rexq install` sets up Claude Code and Rex, with the path of the binary you ran it from, and is safe to run again:
 
 - **Claude Code**: adds the hooks to `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` when that is set). It backs the file up first (or creates it) and leaves other hooks alone.
-- **Rex**: writes the panel's module, `rexq.lua`, next to the `init.lua` Rex reads (`~/.config/rex/`, or `$XDG_CONFIG_HOME/rex/`, or beside the file `REX_CONFIG` names), adds the line that loads it to `init.lua`, and reloads Rex's config.
+- **Rex**: writes the panel's module, `rexq.lua`, next to the `init.lua` Rex reads (`~/.config/rex/`, or `$XDG_CONFIG_HOME/rex/`, or beside the file `REX_CONFIG` names), adds the line that loads it to `init.lua`, and reloads Rex's config. A panel that rexpkg installed is left as it is.
 
 It sets up Claude Code only when it finds it (the command on `PATH`, or its configuration directory), so run it again after installing it. Pi support is experimental and is added only when you ask for it, with `rexq install pi` (see [Pi](#pi)). If `rexq` isn't found after `go install`, its directory (`go env GOPATH`, then `bin`) isn't on your `PATH`: run it as `~/go/bin/rexq install`.
 
@@ -40,6 +51,16 @@ It sets up Claude Code only when it finds it (the command on `PATH`, or its conf
 ```lua
 require("rexq").setup{ key = "shift+cmd+i" }
 ```
+
+`setup` takes these options:
+
+| Option | Default | What it sets |
+| --- | --- | --- |
+| `key` | `"shift+cmd+i"` | The key that shows and hides the panel. `false` binds none. |
+| `bin` | the `rexq` that was installed | The binary the panel runs: the one `rexq install` ran from, or with rexpkg the one in `plugins/rexq/bin`. |
+| `bounds` | `{ 0.06, 0.05, 0.88, 0.9 }` | Where the panel floats: `{ x, y, width, height }`, as fractions of the window. |
+
+With rexpkg there is no line in `init.lua`. The options are in `rexpkg/options.lua` beside it, under `["rexq"]`, and `rex config reload` applies a change.
 
 Each part can be installed by itself, and told where to write: `rexq install claude [settings.json]`, `rexq install rex [--dir DIR]`, `rexq install pi [extension file]`. `rexq install -h` lists the rest.
 
@@ -138,7 +159,7 @@ The directory is created `0700` and the files in it `0600`.
 This version adds Pi and changes the store's format (version 2). The first `rexq` of the new version to open the store migrates it, which keeps every question. An older `rexq` then refuses the store with "store was written by a newer rexq": old hooks log that to `hook.log` and do nothing, and an old `rexq list` or panel won't start. A panel from the old binary that is still open when the store moves on stops loading, with "couldn't read the store: … no such table: prompts" in its footer; it can't mistake a Pi question for a Claude one. So, to upgrade:
 
 1. Hide the panel and quit it: open it and press `ctrl+c`.
-2. Install the new binary (`go install github.com/tfcace/rexq/cmd/rexq@latest`) and run `rexq install` again.
+2. Install the new binary (`go install github.com/tfcace/rexq/cmd/rexq@latest`) and run `rexq install` again. With rexpkg, `rexpkg update rexq` replaces the binary where it is, so the hooks keep working.
 3. The panel's key starts the new one.
 
 ## Uninstall
@@ -148,6 +169,8 @@ rexq uninstall
 ```
 
 It removes rexq's hooks from Claude Code's settings (leaving an empty `"hooks": {}` if they were the only ones), the Pi extension, `rexq.lua` and the line in `init.lua` that loads it, and only what is rexq's. `/reload` running Pi sessions. `rexq uninstall claude`, `rex` or `pi` removes one of them.
+
+If rexpkg installed rexq, run `rexpkg remove rexq` after that, not before: the binary is in the folder it deletes, and hooks left in Claude Code's settings would call a binary that is gone.
 
 It backs up the files it edits, beside them, as `settings.json.bak-*` and `init.lua.bak-*`; delete those when you no longer need them. The `rexq` binary (`command -v rexq`) and the data in `~/.local/state/rex-questions/` stay until you delete them.
 
